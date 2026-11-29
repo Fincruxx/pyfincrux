@@ -127,6 +127,76 @@ class FincruxRequestTests(unittest.TestCase):
 
         self.assertEqual(self.client.get_dii_activity(), rows)
 
+    @patch("fincrux.api.requests.request")
+    def test_get_ipos_normalises_filters(self, request):
+        request.return_value = _FakeResponse(
+            {"success": "true", "count": 1, "data": [{"slug": "test-ipo"}]}
+        )
+
+        result = self.client.get_ipos(
+            status=["Open", "upcoming"],
+            board="SME",
+            limit=20,
+            offset=10,
+        )
+
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(
+            request.call_args.kwargs["params"],
+            {
+                "status": "open,upcoming",
+                "board": "sme",
+                "limit": 20,
+                "offset": 10,
+            },
+        )
+        self.assertEqual(
+            request.call_args[0][1],
+            "https://api.fincrux.org/api/ipos?api_key=test-key",
+        )
+
+    @patch("fincrux.api.requests.request")
+    def test_get_ipo_uses_slug_route(self, request):
+        request.return_value = _FakeResponse(
+            {"success": "true", "data": {"slug": "test-ipo"}}
+        )
+
+        result = self.client.get_ipo("test-ipo")
+
+        self.assertEqual(result["data"]["slug"], "test-ipo")
+        self.assertEqual(
+            request.call_args[0][1],
+            "https://api.fincrux.org/api/ipos/test-ipo?api_key=test-key",
+        )
+
+    @patch("fincrux.api.requests.request")
+    def test_get_ipo_gmp_and_calendar_build_query_params(self, request):
+        request.return_value = _FakeResponse({"success": "true", "data": []})
+
+        self.client.get_ipo_gmp(status="open,upcoming", board="mainboard")
+        self.assertEqual(
+            request.call_args.kwargs["params"],
+            {"status": "open,upcoming", "board": "mainboard"},
+        )
+
+        self.client.get_ipo_calendar(
+            from_date="2026-12-01", to_date="2026-12-31"
+        )
+        self.assertEqual(
+            request.call_args.kwargs["params"],
+            {"from": "2026-12-01", "to": "2026-12-31"},
+        )
+
+    def test_ipo_filters_reject_invalid_values(self):
+        with self.assertRaisesRegex(ValueError, "Invalid IPO status"):
+            self.client.get_ipos(status="soon")
+        with self.assertRaisesRegex(ValueError, "Invalid board"):
+            self.client.get_ipos(board="nasdaq")
+        with self.assertRaisesRegex(ValueError, "limit must be between"):
+            self.client.get_ipos(limit=500)
+        with self.assertRaisesRegex(ValueError, "from_date must use"):
+            self.client.get_ipo_calendar(from_date="01-12-2026")
+
     def test_missing_api_key_raises_before_request(self):
         with self.assertRaisesRegex(ValueError, "API key is not set"):
             Fincrux(api_key="").all_companies()

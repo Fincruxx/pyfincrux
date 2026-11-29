@@ -28,6 +28,14 @@ historicals = client.get_company_historicals("RELIANCE", interval="day")
 actions = client.get_corporate_actions("RELIANCE")
 peers = client.get_competitors("RELIANCE")
 
+# IPOs
+ipos = client.get_ipos(status=["open", "upcoming"], board="mainboard", limit=20)
+ipo = client.get_ipo("swara-baby-products-limited-ipo")
+ipo_gmp = client.get_ipo_gmp(status="open,upcoming")
+ipo_calendar = client.get_ipo_calendar(
+    from_date="2026-12-01", to_date="2026-12-31"
+)
+
 # Market institutional flows
 fii = client.get_fii_activity(data_type="cash", interval="1D")
 fii_fo = client.get_fii_activity(
@@ -62,6 +70,43 @@ Returns recent announcements and annual reports, including the original filing l
 | `company_trading_symbol` | yes | NSE trading symbol |
 | `page_number` | no | `1` by default (1-100) |
 | `page_size` | no | `20` by default (1-100) |
+
+## IPO methods
+
+IPO endpoints are available on the Pro plan. Hobby and Plus keys receive a `403` from the API.
+
+### `get_ipos`
+
+| Arg | Required | Notes |
+| --- | --- | --- |
+| `status` | no | `upcoming`, `open`, `closed`, `listed`; string or list. API default: `upcoming` |
+| `board` | no | `mainboard` or `sme` |
+| `limit` | no | 1–100, API default `50` |
+| `offset` | no | Records to skip for pagination |
+
+Returns the full response with `count`, `data` and the GMP disclaimer.
+
+### `get_ipo`
+
+| Arg | Required | Notes |
+| --- | --- | --- |
+| `slug` | yes | Stable IPO slug from `get_ipos` |
+
+Returns the IPO detail, GMP history and subscription distribution.
+
+### `get_ipo_gmp`
+
+| Arg | Required | Notes |
+| --- | --- | --- |
+| `status` | no | String or list; API default `open,upcoming` |
+| `board` | no | `mainboard` or `sme` |
+
+### `get_ipo_calendar`
+
+| Arg | Required | Notes |
+| --- | --- | --- |
+| `from_date` | no | `YYYY-MM-DD` |
+| `to_date` | no | `YYYY-MM-DD` |
 
 ## Market methods
 

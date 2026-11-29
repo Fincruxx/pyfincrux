@@ -1,5 +1,6 @@
 import logging
 import platform
+from datetime import date
 
 import requests
 
@@ -22,6 +23,8 @@ class Fincrux:
         "stock_options",
         "cash",
     }
+    VALID_IPO_STATUSES = {"upcoming", "open", "closed", "listed"}
+    VALID_IPO_BOARDS = {"mainboard", "sme"}
 
     _routes = {
         "company.all": "/api/all_companies",
@@ -34,6 +37,10 @@ class Fincrux:
         "company.competitors": "/api/competitors/{company_trading_symbol}",
         "market.fii": "/api/market/fii",
         "market.dii": "/api/market/dii",
+        "ipo.list": "/api/ipos",
+        "ipo.detail": "/api/ipos/{slug}",
+        "ipo.gmp": "/api/ipos/gmp",
+        "ipo.calendar": "/api/ipos/calendar",
     }
 
     def __init__(self, api_key, root=None):
@@ -226,6 +233,164 @@ class Fincrux:
         if response.get("success") == "true":
             return response.get("data", response)
         raise ValueError(str(response.get("message")))
+
+    def get_ipos(
+        self,
+        status=None,
+        board: str = None,
+        limit: int = None,
+        offset: int = None,
+    ):
+        """
+        Fetches IPOs, optionally filtered by status and board.
+
+        Args:
+            status (str | list[str], optional): One or more of ``upcoming``,
+                ``open``, ``closed`` and ``listed``. The API defaults to
+                ``upcoming`` when omitted.
+            board (str, optional): ``mainboard`` or ``sme``.
+            limit (int, optional): Records to return, 1-100. API default is 50.
+            offset (int, optional): Records to skip for pagination.
+
+        Returns:
+            dict: The full API response with ``count``, ``data`` and
+            ``disclaimer``.
+        """
+        normalized_status = self._normalize_ipo_statuses(status)
+        normalized_board = self._normalize_ipo_board(board)
+        params = {
+            "status": normalized_status,
+            "board": normalized_board,
+            "limit": self._validate_ipo_limit(limit),
+            "offset": self._validate_ipo_offset(offset),
+        }
+        return self._get("ipo.list", params=params)
+
+    def get_ipo(self, slug: str):
+        """
+        Fetches one IPO with its GMP history and subscription distribution.
+
+        Args:
+            slug (str): Stable IPO slug from the list endpoint.
+
+        Returns:
+            dict: The full API response with ``data``, ``gmp_history`` and
+            ``disclaimer``.
+        """
+        if not str(slug).strip():
+            raise ValueError("slug is required")
+        return self._get("ipo.detail", url_args={"slug": str(slug).strip()})
+
+    def get_ipo_gmp(
+        self,
+        status=None,
+        board: str = None,
+    ):
+        """
+        Fetches current GMP snapshots for IPOs.
+
+        Args:
+            status (str | list[str], optional): One or more IPO statuses.
+                The API defaults to ``open,upcoming``.
+            board (str, optional): ``mainboard`` or ``sme``.
+
+        Returns:
+            dict: The full API response with ``count``, ``data`` and
+            ``disclaimer``.
+        """
+        params = {
+            "status": self._normalize_ipo_statuses(status),
+            "board": self._normalize_ipo_board(board),
+        }
+        return self._get("ipo.gmp", params=params)
+
+    def get_ipo_calendar(
+        self,
+        from_date: str = None,
+        to_date: str = None,
+    ):
+        """
+        Fetches IPO bidding, allotment, refund and listing dates.
+
+        Args:
+            from_date (str, optional): Start date in ``YYYY-MM-DD`` format.
+            to_date (str, optional): End date in ``YYYY-MM-DD`` format.
+
+        Returns:
+            dict: The full API response with ``count`` and ``data``.
+        """
+        params = {
+            "from": self._validate_iso_date(from_date, "from_date"),
+            "to": self._validate_iso_date(to_date, "to_date"),
+        }
+        return self._get("ipo.calendar", params=params)
+
+    def _normalize_ipo_statuses(self, status):
+        if status is None:
+            return None
+        if isinstance(status, (list, tuple, set)):
+            values = [str(item).strip().lower() for item in status if item]
+        else:
+            values = [
+                part.strip().lower()
+                for part in str(status).split(",")
+                if part.strip()
+            ]
+        if not values:
+            raise ValueError("At least one IPO status is required.")
+        invalid = [
+            value for value in values if value not in self.VALID_IPO_STATUSES
+        ]
+        if invalid:
+            raise ValueError(
+                f"Invalid IPO status: {', '.join(invalid)}. "
+                f"Accepted values: {', '.join(sorted(self.VALID_IPO_STATUSES))}"
+            )
+        return ",".join(dict.fromkeys(values))
+
+    def _normalize_ipo_board(self, board):
+        if board is None:
+            return None
+        value = str(board).strip().lower()
+        if value not in self.VALID_IPO_BOARDS:
+            raise ValueError(
+                f"Invalid board. Choose from: {sorted(self.VALID_IPO_BOARDS)}"
+            )
+        return value
+
+    @staticmethod
+    def _validate_ipo_limit(limit):
+        if limit is None:
+            return None
+        try:
+            value = int(limit)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("limit must be an integer.") from exc
+        if value < 1 or value > 100:
+            raise ValueError("limit must be between 1 and 100.")
+        return value
+
+    @staticmethod
+    def _validate_ipo_offset(offset):
+        if offset is None:
+            return None
+        try:
+            value = int(offset)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("offset must be an integer.") from exc
+        if value < 0:
+            raise ValueError("offset must be zero or greater.")
+        return value
+
+    @staticmethod
+    def _validate_iso_date(value, name):
+        if value is None:
+            return None
+        try:
+            date.fromisoformat(str(value))
+        except ValueError as exc:
+            raise ValueError(f"{name} must use YYYY-MM-DD.") from exc
+        return str(value)
 
     def get_fii_activity(
         self,
