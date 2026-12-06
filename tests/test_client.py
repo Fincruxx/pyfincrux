@@ -96,6 +96,30 @@ class FincruxRequestTests(unittest.TestCase):
             self.client.get_company_historicals("NOPE")
 
     @patch("fincrux.api.requests.request")
+    def test_history_accepts_30minute(self, request):
+        request.return_value = _FakeResponse({"success": "true", "data": []})
+
+        self.client.get_company_historicals("RELIANCE", interval="30minute")
+
+        self.assertEqual(
+            request.call_args.kwargs["params"], {"interval": "30minute"}
+        )
+
+    @patch("fincrux.api.requests.request")
+    def test_history_maps_legacy_30minutes_alias(self, request):
+        request.return_value = _FakeResponse({"success": "true", "data": []})
+
+        self.client.get_company_historicals("RELIANCE", interval="30minutes")
+
+        self.assertEqual(
+            request.call_args.kwargs["params"], {"interval": "30minute"}
+        )
+
+    def test_history_rejects_unknown_interval(self):
+        with self.assertRaisesRegex(ValueError, "Invalid interval"):
+            self.client.get_company_historicals("RELIANCE", interval="hourly")
+
+    @patch("fincrux.api.requests.request")
     def test_get_fii_activity_normalises_types_and_dates(self, request):
         request.return_value = _FakeResponse(
             {"success": "true", "data": {"cash": []}}

@@ -63,6 +63,27 @@ Returns recent announcements and annual reports, including the original filing l
 | `company_trading_symbol` | yes | NSE trading symbol |
 | `force_update` | no | `False` by default |
 
+### `get_company_historicals`
+
+| Arg | Required | Notes |
+| --- | --- | --- |
+| `company_trading_symbol` | yes | NSE trading symbol |
+| `interval` | no | `day` (default), `1minute`, `30minute`, `week`, `month` |
+| `from_date` | no | `YYYY-MM-DD` |
+| `to_date` | no | `YYYY-MM-DD` |
+
+The API caps how far back each interval can be requested:
+
+| Interval | Earliest supported |
+| --- | --- |
+| `1minute` | 5 days ago |
+| `30minute` | 60 days ago |
+| `day` | about 3 years (2023-12-02 as of December 2026) |
+| `week` | 2005-11-06 |
+| `month` | 2000-01-01 |
+
+Older dates return `400` with a `from_date` message. `30minutes` is accepted as an alias for `30minute`.
+
 ### `get_company_news`
 
 | Arg | Required | Notes |

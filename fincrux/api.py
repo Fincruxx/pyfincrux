@@ -13,7 +13,10 @@ class Fincrux:
     _default_root_uri = "https://api.fincrux.org"
     _default_login_uri = "https://fincrux.org/api/auth/login"
 
-    VALID_INTERVALS = {"1minute", "30minutes", "day", "week", "month"}
+    VALID_INTERVALS = {"1minute", "30minute", "day", "week", "month"}
+    # 0.3.0 and earlier validated the 30-minute interval as "30minutes", a
+    # spelling the API rejects. Accept it and send the canonical value.
+    INTERVAL_ALIASES = {"30minutes": "30minute"}
     VALID_MARKET_INTERVALS = {"1D", "1M"}
     VALID_STATEMENT_TYPES = {"standalone", "consolidated"}
     VALID_FII_DATA_TYPES = {
@@ -162,16 +165,18 @@ class Fincrux:
 
         Args:
             company_trading_symbol (str): The trading symbol of the company.
-            interval (str): Candle interval.
+            interval (str): One of ``1minute``, ``30minute``, ``day``,
+                ``week`` or ``month``. ``30minutes`` is accepted as an alias.
             from_date (str, optional): Start date in ``YYYY-MM-DD`` format.
             to_date (str, optional): End date in ``YYYY-MM-DD`` format.
 
         Returns:
             list: The historical data for the company in JSON format.
         """
+        interval = self.INTERVAL_ALIASES.get(interval, interval)
         if interval not in self.VALID_INTERVALS:
             raise ValueError(
-                f"Invalid interval. Choose from: {self.VALID_INTERVALS}"
+                f"Invalid interval. Choose from: {sorted(self.VALID_INTERVALS)}"
             )
         response = self._get(
             "company.historicals",
