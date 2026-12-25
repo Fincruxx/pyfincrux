@@ -1,5 +1,6 @@
 import logging
 import platform
+import re
 from datetime import date
 
 import requests
@@ -28,6 +29,18 @@ class Fincrux:
     }
     VALID_IPO_STATUSES = {"upcoming", "open", "closed", "listed"}
     VALID_IPO_BOARDS = {"mainboard", "sme"}
+    VALID_MUTUAL_FUND_SORTS = {
+        "name",
+        "return_1y",
+        "return_3y",
+        "return_5y",
+        "return_10y",
+        "ter",
+        "aum",
+        "nav",
+    }
+    VALID_MUTUAL_FUND_ORDERS = {"asc", "desc"}
+    _MUTUAL_FUND_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,259}$")
 
     _routes = {
         "company.all": "/api/all_companies",
@@ -44,6 +57,16 @@ class Fincrux:
         "ipo.detail": "/api/ipos/{slug}",
         "ipo.gmp": "/api/ipos/gmp",
         "ipo.calendar": "/api/ipos/calendar",
+        "mutual_funds.directory": "/api/mutual-funds/",
+        "mutual_funds.filters": "/api/mutual-funds/filters",
+        "mutual_funds.search": "/api/mutual-funds/search",
+        "mutual_funds.detail": "/api/mutual-funds/{slug}",
+        "mutual_funds.nav": "/api/mutual-funds/{slug}/nav",
+        "mutual_funds.compare": "/api/mutual-funds/compare",
+        "mutual_funds.comparisons": "/api/mutual-funds/comparisons",
+        "mutual_funds.comparison_cards": "/api/mutual-funds/comparisons/cards",
+        "mutual_funds.category": "/api/mutual-funds/category/{slug}",
+        "mutual_funds.amc": "/api/mutual-funds/amc/{slug}",
     }
 
     def __init__(self, api_key, root=None):
@@ -330,6 +353,259 @@ class Fincrux:
         }
         return self._get("ipo.calendar", params=params)
 
+    def get_mutual_funds(
+        self,
+        q: str = None,
+        category: str = None,
+        amc: str = None,
+        sort: str = None,
+        order: str = None,
+        page: int = None,
+        page_size: int = None,
+    ):
+        """
+        Fetches the paginated mutual fund directory.
+
+        Args:
+            q (str, optional): Search across fund and fund house names.
+            category (str, optional): Category slug, e.g. ``flexi-cap-fund``.
+            amc (str | list[str], optional): Fund house slug or slugs.
+            sort (str, optional): One of ``name``, ``return_1y``, ``return_3y``,
+                ``return_5y``, ``return_10y``, ``ter``, ``aum`` or ``nav``.
+            order (str, optional): ``asc`` or ``desc``.
+            page (int, optional): Page number, starting at 1 (maximum 1000).
+            page_size (int, optional): Rows per page, 1-100.
+
+        Returns:
+            dict: Full API response with paginated directory ``data``.
+        """
+        params = {
+            "q": self._clean_mutual_fund_text(q),
+            "category": self._normalize_mutual_fund_slug(
+                category, "category", required=False
+            ),
+            "amc": self._normalize_mutual_fund_amc_filter(amc),
+            "sort": self._normalize_mutual_fund_sort(sort),
+            "order": self._normalize_mutual_fund_order(order),
+            "page": self._validate_mutual_fund_int(page, "page", 1, 1000),
+            "page_size": self._validate_mutual_fund_int(
+                page_size, "page_size", 1, 100
+            ),
+        }
+        return self._get("mutual_funds.directory", params=params)
+
+    def get_mutual_fund_filters(self):
+        """
+        Fetches mutual fund categories and fund houses with scheme counts.
+
+        Returns:
+            dict: Full API response with ``categories`` and ``amcs``.
+        """
+        return self._get("mutual_funds.filters")
+
+    def search_mutual_funds(self, query: str):
+        """
+        Searches mutual fund families and fund houses by name.
+
+        Args:
+            query (str): Fund or fund house name. Queries shorter than two
+                characters return an empty list from the API.
+
+        Returns:
+            dict: Full API response with matching ``results`` and ``query``.
+        """
+        value = self._clean_mutual_fund_text(query)
+        if not value:
+            raise ValueError("query is required.")
+        return self._get("mutual_funds.search", params={"q": value})
+
+    def get_mutual_fund(self, slug: str):
+        """
+        Fetches one mutual fund family with all plans, returns and risk data.
+
+        Args:
+            slug (str): Fund family slug, e.g. ``parag-parikh-flexi-cap-fund``.
+
+        Returns:
+            dict: Full API response with fund ``data``.
+        """
+        fund_slug = self._normalize_mutual_fund_slug(slug, "fund")
+        return self._get("mutual_funds.detail", url_args={"slug": fund_slug})
+
+    def get_mutual_fund_nav(self, slug: str, years: int = 10):
+        """
+        Fetches daily NAV history for a mutual fund family's direct plan.
+
+        Args:
+            slug (str): Fund family slug.
+            years (int): Years of history to return, 1-20. Defaults to 10.
+
+        Returns:
+            dict: Full API response with NAV ``points`` and a freshness note.
+        """
+        fund_slug = self._normalize_mutual_fund_slug(slug, "fund")
+        history_years = self._validate_mutual_fund_int(
+            years, "years", 1, 20, default=10
+        )
+        return self._get(
+            "mutual_funds.nav",
+            url_args={"slug": fund_slug},
+            params={"years": history_years},
+        )
+
+    def get_mutual_fund_category(self, slug: str):
+        """
+        Fetches all funds in one mutual fund category with median statistics.
+
+        Args:
+            slug (str): Category slug, e.g. ``flexi-cap-fund``.
+
+        Returns:
+            dict: Full API response with category ``data`` and ``funds``.
+        """
+        category_slug = self._normalize_mutual_fund_slug(slug, "category")
+        return self._get(
+            "mutual_funds.category", url_args={"slug": category_slug}
+        )
+
+    def get_mutual_fund_amc(self, slug: str):
+        """
+        Fetches all funds from one asset management company.
+
+        Args:
+            slug (str): Fund house slug, e.g. ``ppfas-mutual-fund``.
+
+        Returns:
+            dict: Full API response with AMC ``data`` and ``funds``.
+        """
+        amc_slug = self._normalize_mutual_fund_slug(slug, "amc")
+        return self._get("mutual_funds.amc", url_args={"slug": amc_slug})
+
+    def compare_mutual_funds(self, slugs):
+        """
+        Compares two to four mutual fund families on the same dates.
+
+        Args:
+            slugs (list[str] | str): Two to four fund family slugs, either as
+                a list or a comma-separated string.
+
+        Returns:
+            dict: Full API response with compared ``funds``, ``as_of`` and
+            ``disclaimer``.
+        """
+        values = self._normalize_comparison_slugs(slugs)
+        return self._get(
+            "mutual_funds.compare", params={"slugs": ",".join(values)}
+        )
+
+    def get_mutual_fund_comparisons(self):
+        """
+        Fetches curated mutual fund comparison pairs for each category.
+
+        Returns:
+            dict: Full API response with curated ``pairs``.
+        """
+        return self._get("mutual_funds.comparisons")
+
+    def get_mutual_fund_comparison_cards(self):
+        """
+        Fetches curated comparison pairs with fund summaries and sparklines.
+
+        Returns:
+            dict: Full API response with comparison ``cards``.
+        """
+        return self._get("mutual_funds.comparison_cards")
+
+    def _clean_mutual_fund_text(self, value):
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    def _normalize_mutual_fund_slug(self, value, label, required=True):
+        if value is None or not str(value).strip():
+            if required:
+                raise ValueError(f"{label} slug is required.")
+            return None
+        slug = str(value).strip().lower()
+        if not self._MUTUAL_FUND_SLUG_RE.match(slug):
+            raise ValueError(f"Invalid {label} slug.")
+        return slug
+
+    def _normalize_mutual_fund_amc_filter(self, amc):
+        if amc is None:
+            return None
+        if isinstance(amc, (list, tuple, set)):
+            parts = list(amc)
+        else:
+            parts = str(amc).split(",")
+        values = []
+        for part in parts:
+            if part is None or not str(part).strip():
+                continue
+            slug = self._normalize_mutual_fund_slug(part, "amc")
+            if slug not in values:
+                values.append(slug)
+        return ",".join(values) or None
+
+    def _normalize_mutual_fund_sort(self, sort):
+        value = self._clean_mutual_fund_text(sort)
+        if value is None:
+            return None
+        value = value.lower()
+        if value not in self.VALID_MUTUAL_FUND_SORTS:
+            raise ValueError(
+                "Invalid sort. Choose from: "
+                f"{sorted(self.VALID_MUTUAL_FUND_SORTS)}"
+            )
+        return value
+
+    def _normalize_mutual_fund_order(self, order):
+        value = self._clean_mutual_fund_text(order)
+        if value is None:
+            return None
+        value = value.lower()
+        if value not in self.VALID_MUTUAL_FUND_ORDERS:
+            raise ValueError(
+                "Invalid order. Choose from: "
+                f"{sorted(self.VALID_MUTUAL_FUND_ORDERS)}"
+            )
+        return value
+
+    @staticmethod
+    def _validate_mutual_fund_int(value, name, minimum, maximum, default=None):
+        if value is None:
+            return default
+        try:
+            number = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be an integer.") from exc
+        if number < minimum or number > maximum:
+            raise ValueError(
+                f"{name} must be between {minimum} and {maximum}."
+            )
+        return number
+
+    def _normalize_comparison_slugs(self, slugs):
+        if isinstance(slugs, str):
+            raw = slugs.split(",")
+        elif isinstance(slugs, (list, tuple, set)):
+            raw = list(slugs)
+        else:
+            raise ValueError(
+                "slugs must be a list of fund slugs or a comma-separated string."
+            )
+        values = []
+        for item in raw:
+            if item is None or not str(item).strip():
+                continue
+            slug = self._normalize_mutual_fund_slug(item, "fund")
+            if slug not in values:
+                values.append(slug)
+        if len(values) < 2 or len(values) > 4:
+            raise ValueError("slugs must contain between 2 and 4 fund slugs.")
+        return values
+
     def _normalize_ipo_statuses(self, status):
         if status is None:
             return None
@@ -511,7 +787,10 @@ class Fincrux:
     def _clean_params(self, params):
         if not params:
             return None
-        return {key: value for key, value in params.items() if value is not None}
+        cleaned = {
+            key: value for key, value in params.items() if value is not None
+        }
+        return cleaned or None
 
     def _get(self, route, url_args=None, params=None, is_json=False):
         """Alias for sending a GET request."""
